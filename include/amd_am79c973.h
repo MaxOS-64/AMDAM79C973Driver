@@ -126,7 +126,7 @@ namespace AMDAM79C973Driver {
 
 			void handle_interrupt() final;
 
-			void send(uint8_t* buffer, uint32_t size) final;
+			void send(MaxOS::common::byte_span_t data) final;
 			uint64_t get_mac_address() final;
 	};
 

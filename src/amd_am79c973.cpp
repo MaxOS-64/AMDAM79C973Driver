@@ -80,7 +80,7 @@ void AMD_AM79C973::initalise() {
 	init_block.num_send_buffers = 3;
 	init_block.reserved2 = 0;
 	init_block.num_recv_buffers = 3;
-	init_block.physical_address = own_mac.address();
+	init_block.physical_address = own_mac.raw_address();
 	init_block.reserved3 = 0;
 	init_block.logical_address = 0;
 
@@ -115,8 +115,6 @@ void AMD_AM79C973::initalise() {
 	register_data_port.write(((uint64_t) (&init_block) >> 16) & 0xFFFF);
 
 }
-
-
 
 /**
  * @brief Activates the device and starts it
@@ -181,37 +179,29 @@ void AMD_AM79C973::handle_interrupt() {
 
 
 
-// Sending a package :
-// "Flags2" shows whether an error occurred while sending and should therefore be set to 0 by the driver.
-//  The OWN bit must now be set in the “flags” field (0x80000000) in order to “transfer” the descriptor to the card.
-//  Furthermore, STP (Start of Packet, 0x02000000) and ENP (End of Packet, 0x01000000) should be set - this indicates that the data is not split up, but that it is a single Ethernet packet.
-//  Furthermore, bits 12-15 must be set (0x0000F000, are probably reserved) and bits 0-11 are negative Size of the package.
-
 /**
- * @brief This function sends a package
+ * @brief Send a packet of data
  *
- * @param buffer The buffer to send
- * @param size The size of the buffer
+ * @param data The buffer to send
  *
- * @todo take a buffer like how files doe
  */
-void AMD_AM79C973::send(uint8_t* buffer, uint32_t size) {
+void AMD_AM79C973::send(byte_span_t data) {
 
     // Driver should not have marked device as active before it is ready
     ASSERT(active, "Attempt to send data before device has finished activating");
-    ASSERT(size <= 1518, "Attempt to send payload lager than 1518 bytes");
+    ASSERT(data.size <= 1518, "Attempt to send payload lager than 1518 bytes");
 
     // Get the next available buffer (@todo check free?)
 	int send_descriptor = current_send_buffer;
 	current_send_buffer = (current_send_buffer + 1) % 8;
 
 	// Copy the data into the send buffer and mark that its now in use
-    memcpy((void*) send_buffer_descr[send_descriptor].address, buffer, size);
+    memcpy((void*) send_buffer_descr[send_descriptor].address, data.data, data.size);
     send_buffer_descr[send_descriptor].avail = 0;
 
     // Clear any errors and mark the packet as not split (start & end in this buffer) and denote the size of the packet
 	send_buffer_descr[send_descriptor].flags2 = 0;
-	send_buffer_descr[send_descriptor].flags = DESC_OWNED_BY_HARDWARE | DESC_START_AND_END | DESC_RESERVED | desc_size(size);
+	send_buffer_descr[send_descriptor].flags = DESC_OWNED_BY_HARDWARE | DESC_START_AND_END | DESC_RESERVED | desc_size(data.size);
 
     // Tell the device to send the contents of the buffer
 	register_address_port.write(0);
@@ -284,7 +274,7 @@ void AMD_AM79C973::fetch_data_sent() {
  */
 uint64_t AMD_AM79C973::get_mac_address() {
 
-    ASSERT(own_mac.address() != 0, "attempt to read mac address before init done");
-	return own_mac.address();
+    ASSERT(own_mac.raw_address() != 0, "attempt to read mac address before init done");
+	return own_mac.raw_address();
 }
 
