@@ -73,7 +73,7 @@ namespace AMDAM79C973Driver {
 	 */
 	typedef struct PACKED BufferDescriptor {
 
-		uint64_t address;   ///< Physical address of the buffer
+		uint32_t address;   ///< Physical address of the buffer
 		uint32_t flags;     ///< Flags for the buffer
 		uint32_t flags2;    ///< Additional flags for the buffer (@todo enum this)
 		uint32_t avail;     ///< Indicates whether the buffer is available to be used
@@ -103,11 +103,11 @@ namespace AMDAM79C973Driver {
 			initialisation_block_t init_block = {};
 
 			buffer_descriptor_t* send_buffer_descr = {};
-			uint8_t send_buffers[2 * 1024 + 15][8] = {};
+			uint8_t send_buffers[8][2 * 1024 + 15] = {};
 			uint8_t current_send_buffer = {};
 
 			buffer_descriptor_t* recv_buffer_descr = {};
-			uint8_t recv_buffers[2 * 1024 + 15][8] { };
+			uint8_t recv_buffers[8][2 * 1024 + 15] { };
 			uint8_t current_recv_buffer = {};
 
 			LibNet::address::mac_t own_mac = {0};

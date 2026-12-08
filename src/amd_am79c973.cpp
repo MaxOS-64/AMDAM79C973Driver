@@ -125,8 +125,14 @@ void AMD_AM79C973::activate() {
 	init_done = false;
 	register_address_port.write(0);
 	register_data_port.write(0x41);
-	while(!init_done) {};
 
+    // Wait for the device to start
+    register_address_port.write(0);
+    while (!(register_data_port.read() & 0x0100))
+        yield();
+    init_done = true;
+
+    // Get current config
     // Get current config
 	register_address_port.write(4);
 	uint32_t temp = register_data_port.read();
@@ -240,10 +246,10 @@ void AMD_AM79C973::fetch_data_received() {
 void AMD_AM79C973::fetch_data_sent() {
 
     // Process all descriptors that have been handed back to the driver
-    for (; (recv_buffer_descr[current_recv_buffer].flags & DESC_OWNED_BY_HARDWARE) == 0;
-           current_recv_buffer = (current_recv_buffer + 1) % 8) {
+    for (; (send_buffer_descr[current_send_buffer].flags & DESC_OWNED_BY_HARDWARE) == 0;
+           current_send_buffer = (current_send_buffer + 1) % 8) {
 
-        auto& descriptor = recv_buffer_descr[current_recv_buffer];
+        auto& descriptor = send_buffer_descr[current_send_buffer];
 
         // Only handle packets without errors that are complete (start and end bits both set)
         if (!(descriptor.flags & DESC_ERROR) &&
