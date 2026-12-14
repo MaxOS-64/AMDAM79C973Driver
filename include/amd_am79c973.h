@@ -78,7 +78,7 @@ namespace AMDAM79C973Driver {
 
 	} buffer_descriptor_t;
 
-    nstexpr size_t RING_LENGTH = 8;
+    constexpr size_t RING_LENGTH = 8;
     constexpr size_t BUFFER_SIZE = 2048;
 
     typedef struct PACKED DMARegion {
