@@ -47,13 +47,15 @@ AMD_AM79C973::~AMD_AM79C973() = default;
 
 void AMD_AM79C973::initalise() {
 
-	// No active buffer at the start
-	current_send_buffer = 0;
-	current_recv_buffer = 0;
+	// Reset state
+    current_send_buffer = 0;
+    current_recv_buffer = 0;
+    active = false;
+    init_done = false;
 
-	//Not active or initialised
-	active = false;
-	init_done = false;
+    // The card needs physical addresses
+    m_dma = (dma_region_t*) allocate_dma(sizeof(dma_region_t), &m_dma_physical);
+    ASSERT(m_dma != nullptr, "Could not allocate DMA memory for the card");
 
 	// Get the MAC addresses (split up in little endian order)
 	uint64_t mac_0 = mac_address_0_port.read() % 256;
@@ -75,44 +77,42 @@ void AMD_AM79C973::initalise() {
 	register_data_port.write(0x04);
 
 	// Set the initialization block so that its not in promiscuous mode (ie only listen to packets address to this device)
-	init_block.mode = 0x0000;
-	init_block.reserved1 = 0;
-	init_block.num_send_buffers = 3;
-	init_block.reserved2 = 0;
-	init_block.num_recv_buffers = 3;
-	init_block.physical_address = own_mac.raw_address();
-	init_block.reserved3 = 0;
-	init_block.logical_address = 0;
+    m_dma->init_block.mode = 0x0000;
+    m_dma->init_block.reserved1 = 0;
+    m_dma->init_block.num_send_buffers = 3;
+    m_dma->init_block.reserved2 = 0;
+    m_dma->init_block.num_recv_buffers = 3;
+    m_dma->init_block.physical_address = own_mac.raw_address();
+    m_dma->init_block.reserved3 = 0;
+    m_dma->init_block.logical_address = 0;
 
 	// Set Buffer descriptors memory (aligned to 16 btyes)
-    auto send_descr_raw  = new uint8_t[sizeof(buffer_descriptor_t) * 8 + 15];
-    send_buffer_descr = (buffer_descriptor_t*)(((uintptr_t)send_descr_raw + 15) & ~(uintptr_t)0xF);
-	init_block.send_buffer_descr_address = (uint64_t) send_buffer_descr;
+    send_buffer_descr = m_dma->send_descr;
+    recv_buffer_descr = m_dma->recv_descr;
+    m_dma->init_block.send_buffer_descr_address = to_physical(send_buffer_descr);
+    m_dma->init_block.recv_buffer_descr_address = to_physical(recv_buffer_descr);
 
-    auto recv_descr_raw  = new uint8_t[sizeof(buffer_descriptor_t) * 8 + 15];
-    recv_buffer_descr = (buffer_descriptor_t*)(((uintptr_t)recv_descr_raw + 15) & ~(uintptr_t)0xF);
-	init_block.recv_buffer_descr_address = (uint64_t) recv_buffer_descr;
-
-	for(uint8_t i = 0; i < 8; i++) {
+	for(uint8_t i = 0; i < RING_LENGTH; i++) {
 
 	    // Send (owned by the driver until a packet is queued)
-	    send_buffer_descr[i].address = (((uint64_t) &send_buffers[i]) + 15) & ~(uint64_t) 0xF;
-	    send_buffer_descr[i].flags   = DESC_RESERVED | DESC_SIZE;
+	    send_buffer_descr[i].address = to_physical(m_dma->send_buffers[i]);
+	    send_buffer_descr[i].flags   = DESC_RESERVED | desc_size(BUFFER_SIZE);
 	    send_buffer_descr[i].flags2  = 0;
 	    send_buffer_descr[i].avail   = 0;
 
 	    // Receive (owned by the card so it can fill them)
-	    recv_buffer_descr[i].address = (((uint64_t) &recv_buffers[i]) + 15) & ~(uint64_t) 0xF;
-	    recv_buffer_descr[i].flags   = DESC_OWNED_BY_HARDWARE | DESC_RESERVED | DESC_SIZE;
+	    recv_buffer_descr[i].address = to_physical(m_dma->recv_buffers[i]);
+	    recv_buffer_descr[i].flags   = DESC_OWNED_BY_HARDWARE | DESC_RESERVED | desc_size(BUFFER_SIZE);
 	    recv_buffer_descr[i].flags2  = 0;
 	    recv_buffer_descr[i].avail   = 0;
 	}
 
 	// Move initialization block into device (high and low portions)
-	register_address_port.write(1);
-	register_data_port.write((uint64_t) (&init_block) & 0xFFFF);
-	register_address_port.write(2);
-	register_data_port.write(((uint64_t) (&init_block) >> 16) & 0xFFFF);
+    uint32_t init_block_address = to_physical(&m_dma->init_block);
+    register_address_port.write(1);
+    register_data_port.write(init_block_address & 0xFFFF);
+    register_address_port.write(2);
+    register_data_port.write((init_block_address >> 16) & 0xFFFF);
 
 }
 
@@ -128,8 +128,13 @@ void AMD_AM79C973::activate() {
 
     // Wait for the device to start
     register_address_port.write(0);
-    while (!(register_data_port.read() & 0x0100))
+    for (uint32_t attempt = 0; attempt < 1000 && !(register_data_port.read() & 0x0100); attempt++)
         yield();
+
+    if (!(register_data_port.read() & 0x0100)) {
+        klog("AMD AM79C973: card never finished initialising\n");
+        return;
+    }
     init_done = true;
 
     // Get current config
@@ -197,13 +202,20 @@ void AMD_AM79C973::send(byte_span_t data) {
     ASSERT(active, "Attempt to send data before device has finished activating");
     ASSERT(data.size <= 1518, "Attempt to send payload lager than 1518 bytes");
 
-    // Get the next available buffer (@todo check free?)
+    // Card still owns the next descriptor: ring is full
+    auto& descriptor = send_buffer_descr[current_send_buffer];
+    if (descriptor.flags & DESC_OWNED_BY_HARDWARE) {
+        klog("AMD AM79C973: send ring full, dropping packet\n");
+        return;
+    }
+
+    // Get the next available buffer
 	int send_descriptor = current_send_buffer;
 	current_send_buffer = (current_send_buffer + 1) % 8;
 
 	// Copy the data into the send buffer and mark that its now in use
-    memcpy((void*) send_buffer_descr[send_descriptor].address, data.data, data.size);
-    send_buffer_descr[send_descriptor].avail = 0;
+    memcpy(m_dma->send_buffers[current_send_buffer], data.data, data.size);
+    current_send_buffer = (current_send_buffer + 1) % RING_LENGTH;
 
     // Clear any errors and mark the packet as not split (start & end in this buffer) and denote the size of the packet
 	send_buffer_descr[send_descriptor].flags2 = 0;
@@ -214,12 +226,14 @@ void AMD_AM79C973::send(byte_span_t data) {
 	register_data_port.write(0x48);
 }
 
+uint32_t AMD_AM79C973::to_physical(void* address) {
+    return (uint32_t)(m_dma_physical + ((uintptr_t)address - (uintptr_t)m_dma));
+}
+
 void AMD_AM79C973::fetch_data_received() {
 
     // Loop through all the buffers in the ring that have been handed back to the driver
-    for (; (recv_buffer_descr[current_recv_buffer].flags & DESC_OWNED_BY_HARDWARE) == 0;
-       current_recv_buffer = (current_recv_buffer + 1) % 8) {
-
+    for (; (recv_buffer_descr[current_recv_buffer].flags & DESC_OWNED_BY_HARDWARE) == 0; current_recv_buffer = (current_recv_buffer + 1) % RING_LENGTH) {
 
         auto& descriptor = recv_buffer_descr[current_recv_buffer];
 
@@ -231,44 +245,21 @@ void AMD_AM79C973::fetch_data_received() {
             if (size > 64)
                 size -= 4;
 
-            auto* buffer = (uint8_t*) descriptor.address;
-            fire_on_data_received({buffer, size});
+            fire_on_data_received({m_dma->recv_buffers[current_recv_buffer], size});
             //@todo: (also copy so can hand back right away?
 
         }
 
         // Hand the descriptor back to the card
         descriptor.flags2 = 0;
-        descriptor.flags  = DESC_OWNED_BY_HARDWARE | DESC_RESERVED | DESC_SIZE;
+        descriptor.flags  = DESC_OWNED_BY_HARDWARE | DESC_RESERVED | desc_size(BUFFER_SIZE);
 	}
 }
 
 void AMD_AM79C973::fetch_data_sent() {
 
-    // Process all descriptors that have been handed back to the driver
-    for (; (send_buffer_descr[current_send_buffer].flags & DESC_OWNED_BY_HARDWARE) == 0;
-           current_send_buffer = (current_send_buffer + 1) % 8) {
+    // Can't do
 
-        auto& descriptor = send_buffer_descr[current_send_buffer];
-
-        // Only handle packets without errors that are complete (start and end bits both set)
-        if (!(descriptor.flags & DESC_ERROR) &&
-            (descriptor.flags & DESC_START_AND_END) == DESC_START_AND_END) {
-
-            uint32_t size = descriptor.flags2 & DESC_SIZE_MASK;
-
-            // Remove the Ethernet CRC checksum
-            if (size > 64)
-                size -= 4;
-
-            auto* buffer = (uint8_t*)descriptor.address;
-            //@todo return it
-        }
-
-        // Hand the descriptor back to the card
-        descriptor.flags2 = 0;
-        descriptor.flags  = DESC_OWNED_BY_HARDWARE | DESC_RESERVED | DESC_SIZE;
-    }
 }
 
 

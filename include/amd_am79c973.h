@@ -10,6 +10,7 @@
 #define AMDAM79C973DRIVER_AMD_AM79C973_H
 
 #include <cstdint>
+#include <cstddef>
 #include <libcommon/macros.h>
 #include <libdriver/generic/ethernet.h>
 #include <libcommon/port.h>
@@ -19,8 +20,7 @@
 #include <libcommon/mem.h>
 #include <libkpi/processes/thread.h>
 #include <libcommon/assert.h>
-
-#include "libdriver/server/ethernet_server.h"
+#include <libdriver/server/ethernet_server.h>
 
 namespace AMDAM79C973Driver {
 
@@ -30,8 +30,6 @@ namespace AMDAM79C973Driver {
         DESC_ERROR              = (1u << 30),
         DESC_OWNED_BY_HARDWARE  = (1u << 31),
     };
-
-
 
     constexpr uint32_t DESC_START_AND_END = DESC_START_OF_PACKET | DESC_END_OF_PACKET;
     constexpr uint32_t DESC_RESERVED        = 0xFu << 12;
@@ -80,6 +78,20 @@ namespace AMDAM79C973Driver {
 
 	} buffer_descriptor_t;
 
+    nstexpr size_t RING_LENGTH = 8;
+    constexpr size_t BUFFER_SIZE = 2048;
+
+    typedef struct PACKED DMARegion {
+
+        initialisation_block_t init_block;
+        uint8_t padding[4];
+        buffer_descriptor_t send_descr[RING_LENGTH];
+        buffer_descriptor_t recv_descr[RING_LENGTH];
+        uint8_t send_buffers[RING_LENGTH][BUFFER_SIZE];
+        uint8_t recv_buffers[RING_LENGTH][BUFFER_SIZE];
+
+    } dma_region_t;
+
 	/**
 	 * @class AMD_AM79C973
 	 * @brief Driver for the AMD AM79C973 Ethernet Controller
@@ -100,19 +112,19 @@ namespace AMDAM79C973Driver {
 
 			MaxOS::common::Port16Bit reset_port;
 
-			initialisation_block_t init_block = {};
+	        dma_region_t* m_dma = nullptr;
+	        uint64_t m_dma_physical = 0;
 
-			buffer_descriptor_t* send_buffer_descr = {};
-			uint8_t send_buffers[8][2 * 1024 + 15] = {};
-			uint8_t current_send_buffer = {};
+	        buffer_descriptor_t* send_buffer_descr = nullptr;
+	        uint8_t current_send_buffer = 0;
+	        buffer_descriptor_t* recv_buffer_descr = nullptr;
+	        uint8_t current_recv_buffer = 0;
 
-			buffer_descriptor_t* recv_buffer_descr = {};
-			uint8_t recv_buffers[8][2 * 1024 + 15] { };
-			uint8_t current_recv_buffer = {};
+	        LibNet::address::mac_t own_mac = {0};
+	        volatile bool active = false;
+	        volatile bool init_done = false;
 
-			LibNet::address::mac_t own_mac = {0};
-			volatile bool active;
-			volatile bool init_done;
+	        uint32_t to_physical(void* address);
 
 			void fetch_data_received();
 			void fetch_data_sent();
