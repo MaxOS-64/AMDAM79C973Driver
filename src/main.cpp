@@ -21,18 +21,14 @@ using namespace LibDriver::HardwareCommunication;
 
 extern "C" void _start(int argc, char* argv[])
 {
-    klog("argc=%d", argc);
-
 	// Fetch the device id
 	if (argc <= 1)
 		return;
 	string id = argv[1];
-    klog(id.c_str());
 
 	// Initialise the device
 	hardware_mapping_t hmap = get_hardware_mapping(id);
 	device_identification_t device = get_device_identification(id);
-    klog("here\n");
 	AMD_AM79C973 am79c973(device, hmap);
 
     // Start servers

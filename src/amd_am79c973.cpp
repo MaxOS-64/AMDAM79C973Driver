@@ -34,29 +34,12 @@ AMD_AM79C973::AMD_AM79C973(LibDriver::device_identification_t& device_id, LibDri
 {
 
     // Reset device
-    {
-        klog("AMD: constructor entered\n");
+    reset_port.read();
+    reset_port.write(0);
+    sleep(10);
 
-        klog("AMD: resetting device\n");
-        reset_port.read();
-        klog("AMD: reset read complete\n");
-
-        reset_port.write(0);
-        klog("AMD: reset write complete\n");
-
-        klog("AMD: sleeping\n");
-        sleep(10);
-        klog("AMD: sleep complete\n");
-
-        klog("AMD: initialising\n");
-        initalise();
-        klog("AMD: initialise complete\n");
-
-        klog("AMD: activating\n");
-        activate();
-        klog("AMD: activate complete\n");
-    }
-
+    initalise();
+    activate();
 }
 
 AMD_AM79C973::~AMD_AM79C973() = default;
