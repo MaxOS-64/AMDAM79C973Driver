@@ -32,16 +32,16 @@ extern "C" void _start(int argc, char* argv[])
 	AMD_AM79C973 am79c973(device, hmap);
 
     // Start servers
-	EthernetServer driver_server(&am79c973);
+    am79c973.open(id);
     UserInterruptServer irq_server(&am79c973);
-    driver_server.open(id);
+    klog("AMD: registering IRQ %d\n", (int)am79c973.irq());
 
-	// Wait for events
+    // Wait for events
 	driver_ready(id);
     while (true) {
 
         // Process any server events
-        bool did_work = driver_server.process_next();
+        bool did_work = am79c973.process_next();
         did_work |= irq_server.poll();
 
         // Dont busy wait

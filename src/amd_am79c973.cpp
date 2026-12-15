@@ -158,6 +158,8 @@ void AMD_AM79C973::activate() {
 */
 void AMD_AM79C973::handle_interrupt() {
 
+    klog("AMD: interrupt received\n");
+
 	// Read status of the interrupt
 	register_address_port.write(0);
 	uint32_t temp = register_data_port.read();
@@ -199,30 +201,30 @@ void AMD_AM79C973::send(byte_span_t data) {
 
     // Driver should not have marked device as active before it is ready
     ASSERT(active, "Attempt to send data before device has finished activating");
-    ASSERT(data.size <= 1518, "Attempt to send payload lager than 1518 bytes");
+    ASSERT(data.size <= 1518, "Attempt to send payload larger than 1518 bytes");
+
+    int send_descriptor = current_send_buffer;
+    auto& descriptor = send_buffer_descr[send_descriptor];
 
     // Card still owns the next descriptor: ring is full
-    auto& descriptor = send_buffer_descr[current_send_buffer];
     if (descriptor.flags & DESC_OWNED_BY_HARDWARE) {
         klog("AMD AM79C973: send ring full, dropping packet\n");
         return;
     }
 
-    // Get the next available buffer
-	int send_descriptor = current_send_buffer;
-	current_send_buffer = (current_send_buffer + 1) % 8;
-
-	// Copy the data into the send buffer and mark that its now in use
-    memcpy(m_dma->send_buffers[current_send_buffer], data.data, data.size);
-    current_send_buffer = (current_send_buffer + 1) % RING_LENGTH;
+    // Copy packet into the buffer belonging to this descriptor
+    memcpy(m_dma->send_buffers[send_descriptor], data.data, data.size);
 
     // Clear any errors and mark the packet as not split (start & end in this buffer) and denote the size of the packet
-	send_buffer_descr[send_descriptor].flags2 = 0;
-	send_buffer_descr[send_descriptor].flags = DESC_OWNED_BY_HARDWARE | DESC_START_AND_END | DESC_RESERVED | desc_size(data.size);
+    descriptor.flags2 = 0;
+    descriptor.flags = DESC_OWNED_BY_HARDWARE | DESC_START_AND_END | DESC_RESERVED | desc_size(data.size);
+
+    // Advance to the next descriptor
+    current_send_buffer = (send_descriptor + 1) % RING_LENGTH;
 
     // Tell the device to send the contents of the buffer
-	register_address_port.write(0);
-	register_data_port.write(0x48);
+    register_address_port.write(0);
+    register_data_port.write(0x48);
 }
 
 uint32_t AMD_AM79C973::to_physical(void* address) {
