@@ -132,11 +132,14 @@ namespace AMDAM79C973Driver {
 	        void initalise();
 	        void activate();
 
+
+
 		public:
 			explicit AMD_AM79C973(LibDriver::device_identification_t& device_id, LibDriver::HardwareCommunication::hardware_mapping_t& hmap);
 			~AMD_AM79C973();
 
 			void handle_interrupt() final;
+	        void clear_pending_interrupts();
 
 			void send(MaxOS::common::byte_span_t data) final;
 			uint64_t get_mac_address() final;

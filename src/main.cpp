@@ -34,6 +34,7 @@ extern "C" void _start(int argc, char* argv[])
     // Start servers
     am79c973.open(id);
     UserInterruptServer irq_server(&am79c973);
+    am79c973.clear_pending_interrupts();
     klog("AMD: registering IRQ %d\n", (int)am79c973.irq());
 
     // Wait for events

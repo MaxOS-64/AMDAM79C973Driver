@@ -189,6 +189,12 @@ void AMD_AM79C973::handle_interrupt() {
 	register_data_port.write(temp);
 }
 
+void AMD_AM79C973::clear_pending_interrupts() {
+
+    register_address_port.write(0);
+    register_data_port.write(0x7F40);
+
+}
 
 
 /**
