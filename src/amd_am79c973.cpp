@@ -158,21 +158,19 @@ void AMD_AM79C973::activate() {
 */
 void AMD_AM79C973::handle_interrupt() {
 
-    klog("AMD: interrupt received\n");
-
 	// Read status of the interrupt
 	register_address_port.write(0);
 	uint32_t temp = register_data_port.read();
 
-	// Errors
+    // Errors
 	if((temp & 0x8000) == 0x8000)
 		klog("device error: ");
 	if((temp & 0x2000) == 0x2000)
-		klog("%hCOLLISION ERROR\n");
+		klog("%h COLLISION ERROR\n");
 	if((temp & 0x1000) == 0x1000)
-		klog("%MISSED FRAME\n");
+		klog("%h MISSED FRAME\n");
 	if((temp & 0x0800) == 0x0800)
-		klog("%MEMORY ERROR\n");
+		klog("%h MEMORY ERROR\n");
 
 	// Responses
 	if((temp & 0x0400) == 0x0400)
